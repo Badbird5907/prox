@@ -33,6 +33,10 @@ export interface SeriesPoint {
   v: number;
 }
 
+interface QuotaSample extends SeriesPoint {
+  resetAtMs: number | null;
+}
+
 export interface PoolAccount {
   id: string;
   /** Email, label or file name; the UI decides whether to blur it. */
@@ -46,7 +50,7 @@ export interface PoolAccount {
   resetAtMs: number | null;
   observedAtMs: number | null;
   /** Recorded remaining (capacity-scaled), ascending, including the current observation. */
-  samples: SeriesPoint[];
+  samples: QuotaSample[];
   error: string;
 }
 
@@ -133,17 +137,21 @@ export function buildPoolAccounts(
     if (!window) continue;
 
     const capacity = clamp(capacityFor(provider, credential.plan), 0, 100);
-    const samples: SeriesPoint[] = [];
+    const samples: QuotaSample[] = [];
     for (const point of points) {
       const match = pickHistoryWindow(point, window.id, window.periodSeconds);
       if (!match) continue;
-      samples.push({ t: point.t, v: remainingFromUsed(match.usedPercent, capacity) });
+      samples.push({
+        t: point.t,
+        v: remainingFromUsed(match.usedPercent, capacity),
+        resetAtMs: match.resetAtMs,
+      });
     }
     const remaining = remainingFromUsed(window.usedPercent, capacity);
     const observedAt = credential.observedAtMs ?? now;
     const last = samples[samples.length - 1];
     if (credential.windows.length > 0 && (!last || observedAt > last.t)) {
-      samples.push({ t: observedAt, v: remaining });
+      samples.push({ t: observedAt, v: remaining, resetAtMs: window.resetAtMs });
     }
 
     accounts.push({
@@ -206,7 +214,7 @@ export function buildRecordedSeries(
   return { pool: simplifySeries(pool), accounts: perAccount };
 }
 
-/** Increases between consecutive samples are resets; merged into labels. */
+/** Only label gains once the previous reset has passed and a new window is reported. */
 export function recordedResetLabels(
   accounts: PoolAccount[],
   mergeMs = RESET_MERGE_MS
@@ -214,9 +222,13 @@ export function recordedResetLabels(
   const events: ResetEvent[] = [];
   for (const account of accounts) {
     for (let i = 1; i < account.samples.length; i += 1) {
-      const gain = account.samples[i].v - account.samples[i - 1].v;
+      const previous = account.samples[i - 1];
+      const current = account.samples[i];
+      if (previous.resetAtMs === null || previous.resetAtMs > current.t) continue;
+      if (current.resetAtMs === null || current.resetAtMs <= current.t) continue;
+      const gain = current.v - previous.v;
       if (gain >= RECORDED_RESET_MIN_GAIN) {
-        events.push({ t: account.samples[i].t, accountId: account.id, gain });
+        events.push({ t: current.t, accountId: account.id, gain });
       }
     }
   }

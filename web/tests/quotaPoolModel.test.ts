@@ -109,7 +109,7 @@ describe('pool accounts', () => {
     expect(codex[1].remaining).toBe(30);
     // The current observation is appended after the recorded history.
     const last = codex[0].samples[codex[0].samples.length - 1];
-    expect(last).toEqual({ t: NOW - 2 * MINUTE_MS, v: 200 });
+    expect(last).toEqual({ t: NOW - 2 * MINUTE_MS, v: 200, resetAtMs: NOW + 6 * DAY_MS });
   });
 });
 
@@ -119,7 +119,7 @@ describe('burn rate', () => {
     // 1% every 10 minutes (6%/h) for 3 hours, with a reset jump in the middle.
     let v = 80;
     for (let t = NOW - 3 * HOUR_MS; t <= NOW; t += 10 * MINUTE_MS) {
-      samples.push({ t, v });
+      samples.push({ t, v, resetAtMs: null });
       v -= 1;
       if (t === NOW - 90 * MINUTE_MS) v = 100;
     }
@@ -135,15 +135,15 @@ describe('burn rate', () => {
         id: 'big',
         capacity: 2.5,
         samples: [
-          { t: NOW - HOUR_MS, v: 250 },
-          { t: NOW, v: 240 },
+          { t: NOW - HOUR_MS, v: 250, resetAtMs: null },
+          { t: NOW, v: 240, resetAtMs: null },
         ],
       }),
       account({
         id: 'small',
         samples: [
-          { t: NOW - 30 * MINUTE_MS, v: 50 },
-          { t: NOW, v: 45 },
+          { t: NOW - 30 * MINUTE_MS, v: 50, resetAtMs: null },
+          { t: NOW, v: 45, resetAtMs: null },
         ],
       }),
     ];
@@ -257,21 +257,49 @@ describe('projection', () => {
 });
 
 describe('recorded series', () => {
+  test('ignores fluctuations and reset time corrections until the window rolls over', () => {
+    const accounts = [
+      account({
+        id: 'a',
+        samples: [
+          { t: NOW - 6 * HOUR_MS, v: 94, resetAtMs: NOW - MINUTE_MS },
+          { t: NOW - 5 * HOUR_MS, v: 95, resetAtMs: NOW - MINUTE_MS },
+          { t: NOW - 4 * HOUR_MS, v: 96, resetAtMs: NOW },
+          { t: NOW - 3 * HOUR_MS, v: 97, resetAtMs: null },
+          { t: NOW - 2 * HOUR_MS, v: 98, resetAtMs: NOW },
+          { t: NOW - HOUR_MS, v: 99, resetAtMs: NOW },
+          { t: NOW, v: 100, resetAtMs: NOW + 7 * DAY_MS },
+        ],
+      }),
+      account({
+        id: 'b',
+        samples: [
+          { t: NOW - HOUR_MS, v: 50, resetAtMs: NOW },
+          { t: NOW, v: 51, resetAtMs: NOW },
+          { t: NOW + MINUTE_MS, v: 52, resetAtMs: null },
+        ],
+      }),
+    ];
+    expect(recordedResetLabels(accounts)).toEqual([
+      { t: NOW, tEnd: NOW, gain: 1, accountIds: ['a'] },
+    ]);
+  });
+
   test('step-carries last values and backfills with the first known value', () => {
     const accounts = [
       account({
         id: 'a',
         samples: [
-          { t: NOW - 3 * HOUR_MS, v: 90 },
-          { t: NOW - HOUR_MS, v: 80 },
+          { t: NOW - 3 * HOUR_MS, v: 90, resetAtMs: null },
+          { t: NOW - HOUR_MS, v: 80, resetAtMs: null },
         ],
       }),
       account({
         id: 'b',
         capacity: 2,
         samples: [
-          { t: NOW - 2 * HOUR_MS, v: 150 },
-          { t: NOW - 30 * MINUTE_MS, v: 200 },
+          { t: NOW - 2 * HOUR_MS, v: 150, resetAtMs: NOW - HOUR_MS },
+          { t: NOW - 30 * MINUTE_MS, v: 200, resetAtMs: NOW + 6 * DAY_MS },
         ],
       }),
     ];
